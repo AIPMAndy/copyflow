@@ -4,9 +4,10 @@
 """
 
 import pytest
-import os
 import tempfile
 from pathlib import Path
+
+from scripts.image_generator import ImageGenerator
 
 # Mock PonyFlash 类
 class MockPonyFlash:
@@ -52,51 +53,32 @@ class TestImageGenerator:
     
     def test_init_with_api_key(self, mock_ponyflash):
         """测试使用 API Key 初始化"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
         gen = ImageGenerator(api_key="test-key")
         assert gen.api_key == "test-key"
         assert gen.client is not None
     
     def test_init_with_env_var(self, mock_ponyflash, monkeypatch):
         """测试使用环境变量初始化"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
         monkeypatch.setenv("PONYFLASH_API_KEY", "env-test-key")
         gen = ImageGenerator()
         assert gen.api_key == "env-test-key"
     
-    def test_init_without_api_key_raises_error(self):
-        """测试缺少 API Key 时抛出错误"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
-        os.environ.pop("PONYFLASH_API_KEY", None)
-        
-        with pytest.raises(RuntimeError, match="初始化PonyFlash客户端失败"):
-            ImageGenerator()
-    
+    def test_missing_api_key_falls_back_to_dry_run(self, monkeypatch):
+        monkeypatch.delenv("PONYFLASH_API_KEY", raising=False)
+
+        gen = ImageGenerator()
+
+        assert gen.dry_run is True
+        assert gen.client is None
+
     def test_dry_run_mode(self):
         """测试 dry_run 模式"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
         gen = ImageGenerator(dry_run=True)
         assert gen.dry_run is True
         assert gen.client is None
     
     def test_generate_with_dry_run(self):
         """测试 dry_run 模式生成"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
         gen = ImageGenerator(dry_run=True)
         
         copies = [
@@ -114,31 +96,33 @@ class TestImageGenerator:
     
     def test_generate_single_image(self, mock_ponyflash, mock_requests):
         """测试单张图片生成"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
         gen = ImageGenerator(api_key="test-key")
         
         copy = {"style": "干货型", "topic": "AI学习"}
         
         with tempfile.TemporaryDirectory() as tmpdir:
-            result = gen._generate_single_image(copy, 0, Path(tmpdir))
+            result, = gen.generate([copy], output_dir=tmpdir)
             
             assert result["style"] == "干货型"
             assert result["filename"].endswith(".png")
-            assert Path(result["local_path"]).parent == Path(tmpdir)
+            path = Path(result["local_path"])
+            assert path.parent == Path(tmpdir)
+            assert path.read_bytes() == b"mock image data"
+            assert result["resolution"] == "2K"
+            assert result["aspect_ratio"] == "3:4"
     
-    def test_style_prompts_mapping(self):
-        """测试风格提示词映射"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
-        assert "干货型" in ImageGenerator.STYLE_PROMPTS
-        assert "故事型" in ImageGenerator.STYLE_PROMPTS
-        assert "金句型" in ImageGenerator.STYLE_PROMPTS
-        assert "modern minimalist" in ImageGenerator.STYLE_PROMPTS["干货型"]
+    @pytest.mark.parametrize(
+        ("style", "expected"),
+        [
+            ("数据驱动型", "data visualization"),
+            ("故事叙述型", "storytelling"),
+            ("观点输出型", "typography"),
+        ],
+    )
+    def test_style_prompts_mapping(self, style, expected):
+        prompt = ImageGenerator(dry_run=True)._build_prompt(style, "AI学习", "")
+        assert expected in prompt
+        assert "AI学习" in prompt
 
 
 class TestIntegrationWithoutAPI:
@@ -146,10 +130,6 @@ class TestIntegrationWithoutAPI:
     
     def test_full_workflow_dry_run(self):
         """测试完整 dry_run 工作流"""
-        import sys
-        sys.path.insert(0, '/tmp/postskill-fork')
-        from scripts.image_generator import ImageGenerator
-        
         gen = ImageGenerator(dry_run=True)
         
         copies = [
